@@ -14,11 +14,14 @@ model ventas {
   monto_venta             Decimal   @db.Decimal(15, 3)
   fecha_compra            DateTime  @default(now()) @db.Timestamptz(6)
   estado                  String    @db.VarChar(50)
+  registro_interno_id     String?   @db.VarChar(100)
+  ultimo_error            String?   @db.Text
   contador_intentos       Int       @default(0)
   fecha_ultimo_intento    DateTime? @db.Timestamptz(6)
   fecha_siguiente_intento DateTime? @db.Timestamptz(6)
+  procesando_desde        DateTime? @db.Timestamptz(6)
   created_at              DateTime  @default(now()) @db.Timestamptz(6)
-  updated_at              DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at              DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
   deleted_at              DateTime? @db.Timestamptz(6)
 }
 

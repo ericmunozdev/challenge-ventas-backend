@@ -10,7 +10,7 @@ Base de una API REST para la gestión de ventas, desarrollada con **NestJS, Type
 - **`src/app.service.ts`**: contiene la lógica invocada por el controlador, separada de la capa de transporte.
 - **`src/ventas/`**: módulo REST de ventas, con controlador, servicio, DTOs y entidad.
 - **`src/mock-internal-system/`**: receptor HTTP simulado, con persistencia e idempotencia independientes y escenarios de fallo controlables.
-- **`src/integration/`**: cliente HTTP del sistema interno, con timeout, clave idempotente y clasificación de errores.
+- **`src/integration/`**: cliente HTTP y coordinación de intentos, con timeout, clave idempotente, clasificación de errores y persistencia del resultado.
 - **`src/app.controller.spec.ts`**: prueba unitaria del controlador.
 - **`test/`**: pruebas de extremo a extremo de la API, la recepción idempotente y el sistema interno simulado.
 - **`prisma/schema.prisma`**: define `ventas`, incluyendo identificación externa única, estado y reintentos, y `registros_internos`, la persistencia independiente del receptor simulado.
@@ -119,7 +119,23 @@ Los errores se representan como `InternalApiError` y contienen `kind`, `retryabl
 | `HTTP_STATUS`      | El receptor devolvió un estado no exitoso.  | Para 408, 429, 500, 502, 503 y 504. |
 | `INVALID_RESPONSE` | Un 2xx no contiene una confirmación válida. | No.                                 |
 
-El cliente no programa reintentos ni cambia estados todavía; esas responsabilidades corresponderán al procesamiento posterior. El caso de timeout ya está probado de extremo a extremo: el mock persiste, el cliente aborta y un segundo intento con la misma clave recupera el mismo registro sin duplicarlo.
+El cliente no programa reintentos ni cambia estados; esas responsabilidades pertenecen a `IntegrationService`. El caso de timeout está probado de extremo a extremo: el mock persiste, el cliente aborta y un segundo intento con la misma clave recupera el mismo registro sin duplicarlo.
+
+## Coordinación de la integración
+
+`IntegrationService.procesar(venta)` ejecuta un intento para una venta que ya está en `PROCESANDO`. La transición desde `PENDIENTE` o `REINTENTO_PENDIENTE` y el bloqueo de la fila corresponderán al futuro `ProcessingService`; mantener esta precondición evita que la coordinación HTTP y el reclamo concurrente queden acoplados.
+
+Cada intento incrementa `contador_intentos` y actualiza `fecha_ultimo_intento`. El resultado se conserva en PostgreSQL:
+
+| Resultado                               | Estado y datos persistidos                                                |
+| --------------------------------------- | ------------------------------------------------------------------------- |
+| Registro confirmado                     | `REGISTRADA`, con `registro_interno_id` y sin error ni siguiente intento. |
+| Fallo temporal con intentos disponibles | `REINTENTO_PENDIENTE`, con `ultimo_error` y `fecha_siguiente_intento`.    |
+| Error definitivo o intentos agotados    | `FALLIDA`, con `ultimo_error` y sin siguiente intento.                    |
+
+El máximo se configura con `INTEGRATION_MAX_ATTEMPTS`. La espera usa backoff exponencial a partir de `INTEGRATION_RETRY_BASE_DELAY_MS`: base, 2 × base, 4 × base, etc. Al terminar cualquier intento se limpia `procesando_desde`.
+
+Todavía no existe un scheduler que reclame ventas automáticamente. Por tanto, una venta recibida mediante `POST /ventas` permanece `PENDIENTE` hasta que se incorpore ese bloque; las transiciones actuales se ejercitan directamente en las pruebas de `IntegrationService`.
 
 ## Verificación
 
