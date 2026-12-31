@@ -7,7 +7,10 @@ import {
   Param,
   Delete,
   BadRequestException,
+  HttpStatus,
+  Res,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { VentasService } from './ventas.service.js';
 import { CreateVentaDto } from './dto/create-venta.dto.js';
 import { UpdateVentaDto } from './dto/update-venta.dto.js';
@@ -17,8 +20,14 @@ export class VentasController {
   constructor(private readonly ventasService: VentasService) {}
 
   @Post()
-  create(@Body() createVentaDto: CreateVentaDto) {
-    return this.ventasService.create(createVentaDto);
+  async create(
+    @Body() createVentaDto: CreateVentaDto,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const { venta, creada } = await this.ventasService.create(createVentaDto);
+    response.status(creada ? HttpStatus.ACCEPTED : HttpStatus.OK);
+
+    return venta;
   }
 
   @Get()

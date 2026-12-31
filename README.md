@@ -20,14 +20,14 @@ El flujo actual es `GET /` → `AppController` → `AppService`, con respuesta `
 
 ## API de ventas
 
-| Método | Ruta | Descripción |
-| --- | --- | --- |
-| `POST` | `/ventas` | Crea una venta. |
-| `GET` | `/ventas` | Lista todas las ventas. |
-| `GET` | `/ventas/:id` | Obtiene una venta por su ID. |
-| `GET` | `/ventas/externalsale/:id` | Obtiene una venta por su ID externo. |
-| `PATCH` | `/ventas/:id` | Actualiza parcialmente una venta. |
-| `DELETE` | `/ventas/:id` | Elimina una venta. |
+| Método   | Ruta                       | Descripción                                                               |
+| -------- | -------------------------- | ------------------------------------------------------------------------- |
+| `POST`   | `/ventas`                  | Recibe una venta de forma idempotente y la deja pendiente de integración. |
+| `GET`    | `/ventas`                  | Lista todas las ventas.                                                   |
+| `GET`    | `/ventas/:id`              | Obtiene una venta por su ID.                                              |
+| `GET`    | `/ventas/externalsale/:id` | Obtiene una venta por su ID externo.                                      |
+| `PATCH`  | `/ventas/:id`              | Actualiza parcialmente una venta.                                         |
+| `DELETE` | `/ventas/:id`              | Elimina una venta.                                                        |
 
 Ejemplo de cuerpo JSON para crear una venta:
 
@@ -36,12 +36,15 @@ Ejemplo de cuerpo JSON para crear una venta:
   "venta_externa_id": "EXT-2026-0001",
   "vendedor_id": "VEN-001",
   "monto_venta": 1500.75,
-  "estado": "PENDIENTE",
   "fecha_compra": "2026-12-30T10:30:00.000Z"
 }
 ```
 
-`venta_externa_id` debe ser único y `monto_venta` debe ser positivo, con un máximo de tres decimales. `fecha_compra` es opcional; si se omite, la base de datos asigna la fecha actual.
+`venta_externa_id` debe ser único y `monto_venta` debe ser positivo, con un máximo de tres decimales. `fecha_compra` es opcional; si se omite, la base de datos asigna la fecha actual. El estado no forma parte de la entrada: toda venta aceptada comienza como `PENDIENTE`.
+
+Una venta nueva responde `202 Accepted`. Si se repite una llamada con el mismo `venta_externa_id`, la API responde `200 OK` y devuelve la venta ya persistida, sin insertar otra. La restricción única de PostgreSQL mantiene esta garantía también cuando las llamadas llegan en paralelo. Una consulta por un identificador externo inexistente responde `404 Not Found`.
+
+La validación global transforma y valida el DTO, y rechaza la petición si contiene campos desconocidos. Por ahora se asume que quien reintenta una venta envía el mismo contenido; detectar un mismo identificador con un payload diferente queda para una iteración posterior.
 
 ## Configuración y ejecución
 

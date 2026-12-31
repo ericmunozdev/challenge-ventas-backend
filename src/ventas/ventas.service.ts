@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../database/prisma.service.js';
 import { CreateVentaDto } from './dto/create-venta.dto.js';
 import { UpdateVentaDto } from './dto/update-venta.dto.js';
@@ -14,14 +15,40 @@ export class VentasService {
     deleted_at: true,
   } as const;
 
-  create(createVentaDto: CreateVentaDto) {
-    return this.prisma.ventas.create({
-      data: {
-        id: uuid(),
-        ...createVentaDto,
-      },
-      omit: this.omit,
-    });
+  async create(createVentaDto: CreateVentaDto) {
+    try {
+      const venta = await this.prisma.ventas.create({
+        data: {
+          id: uuid(),
+          venta_externa_id: createVentaDto.venta_externa_id,
+          vendedor_id: createVentaDto.vendedor_id,
+          monto_venta: createVentaDto.monto_venta,
+          fecha_compra: createVentaDto.fecha_compra,
+          estado: 'PENDIENTE',
+        },
+        omit: this.omit,
+      });
+
+      return { venta, creada: true };
+    } catch (error) {
+      if (
+        !(error instanceof Prisma.PrismaClientKnownRequestError) ||
+        error.code !== 'P2002'
+      ) {
+        throw error;
+      }
+
+      const venta = await this.prisma.ventas.findUnique({
+        where: { venta_externa_id: createVentaDto.venta_externa_id },
+        omit: this.omit,
+      });
+
+      if (!venta) {
+        throw error;
+      }
+
+      return { venta, creada: false };
+    }
   }
 
   findAll() {
@@ -52,10 +79,18 @@ export class VentasService {
     });
   }
 
-  findOneByExternalSaleId(externalSaleId: string) {
-    return this.prisma.ventas.findUnique({
+  async findOneByExternalSaleId(externalSaleId: string) {
+    const venta = await this.prisma.ventas.findUnique({
       where: { venta_externa_id: externalSaleId },
       omit: this.omit,
     });
+
+    if (!venta) {
+      throw new NotFoundException(
+        `No existe una venta con identificador externo ${externalSaleId}`,
+      );
+    }
+
+    return venta;
   }
 }

@@ -23,14 +23,12 @@ export class CreateVentaDto {
   vendedor_id: string;
 
   @Type(() => Number)
-  @IsNumber({ maxDecimalPlaces: 3 }, { message: 'monto_venta debe ser un número con máximo 3 decimales' })
+  @IsNumber(
+    { maxDecimalPlaces: 3 },
+    { message: 'monto_venta debe ser un número con máximo 3 decimales' },
+  )
   @IsPositive()
   monto_venta: Prisma.Decimal | number | string;
-
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(50)
-  estado: string;
 
   @IsOptional()
   @Type(() => Date)
