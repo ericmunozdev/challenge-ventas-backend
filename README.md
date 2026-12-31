@@ -9,9 +9,10 @@ Base de una API REST para la gestión de ventas, desarrollada con **NestJS, Type
 - **`src/app.controller.ts`**: capa HTTP; actualmente expone `GET /`.
 - **`src/app.service.ts`**: contiene la lógica invocada por el controlador, separada de la capa de transporte.
 - **`src/ventas/`**: módulo REST de ventas, con controlador, servicio, DTOs y entidad.
+- **`src/mock-internal-system/`**: receptor HTTP simulado, con persistencia e idempotencia independientes y escenarios de fallo controlables.
 - **`src/app.controller.spec.ts`**: prueba unitaria del controlador.
-- **`test/app.e2e-spec.ts`**: prueba de extremo a extremo del endpoint principal.
-- **`prisma/schema.prisma`**: define el modelo `ventas`, incluyendo identificación externa única, datos de la operación, estado, reintentos y borrado lógico.
+- **`test/`**: pruebas de extremo a extremo de la API, la recepción idempotente y el sistema interno simulado.
+- **`prisma/schema.prisma`**: define `ventas`, incluyendo identificación externa única, estado y reintentos, y `registros_internos`, la persistencia independiente del receptor simulado.
 - **`prisma7.config.ts`**: configura Prisma y obtiene `DATABASE_URL` desde las variables de entorno.
 - **`generated/prisma`**: cliente de Prisma generado; no se edita manualmente.
 - **`dist`**: salida compilada de la aplicación.
@@ -57,14 +58,50 @@ Se requiere Node.js, pnpm y una instancia de PostgreSQL.
    ```
 
 2. Crea `.env` a partir de `.env.example` y completa las credenciales de PostgreSQL.
-3. Genera el cliente de Prisma e inicia el servidor en modo desarrollo:
+3. Sincroniza el esquema, genera el cliente de Prisma e inicia el servidor en modo desarrollo:
 
    ```bash
+   pnpm exec prisma db push
    pnpm exec prisma generate
    pnpm start:dev
    ```
 
+   Para simplificar la puesta en marcha del ejercicio se utiliza `prisma db push`; el proyecto no mantiene todavía un historial de migraciones.
+
 La aplicación queda disponible en `http://localhost:3000`.
+
+## Sistema interno simulado
+
+`POST /mock-internal-system/ventas` simula el receptor interno mediante HTTP real. Guarda los registros en la tabla `registros_internos`, con un UUID propio y una restricción única sobre `venta_externa_id`.
+
+La cabecera `Idempotency-Key` es obligatoria y debe coincidir con `venta_externa_id`. La primera llamada responde `201 Created`; una repetición con la misma clave responde `200 OK` y devuelve el registro original, sin insertar otro.
+
+El cuerpo tiene los mismos datos de la venta que el contrato de entrada. El escenario se selecciona con la cabecera opcional `x-mock-scenario`:
+
+| Escenario       | Resultado                                        |
+| --------------- | ------------------------------------------------ |
+| `exito`         | Registra la venta. Es el valor predeterminado.   |
+| `error-500`     | Responde 500 sin persistir.                      |
+| `error-503`     | Responde 503 sin persistir.                      |
+| `timeout`       | Persiste primero y retrasa después la respuesta. |
+| `error-negocio` | Responde 422 sin persistir.                      |
+
+El retardo de `timeout` se configura con `MOCK_INTERNAL_DELAY_MS` y vale 1000 ms de forma predeterminada. El caso duplicado no necesita un escenario propio: basta con repetir la misma llamada.
+
+Ejemplo:
+
+```bash
+curl -X POST http://localhost:3000/mock-internal-system/ventas \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: EXT-MOCK-0001" \
+  -H "x-mock-scenario: exito" \
+  -d '{
+    "venta_externa_id": "EXT-MOCK-0001",
+    "vendedor_id": "VEN-001",
+    "monto_venta": 1500.75,
+    "fecha_compra": "2026-12-30T10:30:00.000Z"
+  }'
+```
 
 ## Verificación
 
