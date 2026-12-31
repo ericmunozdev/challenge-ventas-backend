@@ -1,23 +1,22 @@
 # Ventas Backend
 
-Servicio de recepción e integración asíncrona de ventas, desarrollado con **NestJS, TypeScript y módulos ES**. Utiliza **Prisma** y **PostgreSQL** para persistencia, idempotencia y coordinación del worker. Incluye un sistema interno simulado, pruebas con Vitest y Supertest, análisis estático con Oxlint y formato con Prettier.
+Servicio de recepción e integración asíncrona de ventas, desarrollado con **NestJS, TypeScript y módulos ES**. Utiliza **Prisma** y **PostgreSQL** para persistencia, idempotencia y coordinación del worker. Incluye un sistema interno simulado, pruebas con Vitest y Supertest, análisis estático con Oxlint y formato con Prettier. La API, PostgreSQL y pgAdmin se ejecutan juntos con Docker Compose.
 
 ## Estructura del proyecto
 
+- **`docker-compose.yml`**: reúne la API, PostgreSQL y pgAdmin, con salud de PostgreSQL y volúmenes persistentes.
+- **`Dockerfile`**: instala dependencias, genera Prisma, compila NestJS y sincroniza el esquema antes de iniciar.
+- **`seed.sql`**: crea `ventas` y `registros_internos` durante la primera inicialización de PostgreSQL.
+- **`.env.example`**: contiene los valores locales y todas las variables configurables; crear `.env` es opcional con Docker.
 - **`src/main.ts`**: punto de entrada; carga las variables de `.env`, crea la aplicación NestJS y la inicia en el puerto definido por `PORT` (3000 por defecto).
 - **`src/app.module.ts`**: módulo raíz, encargado de componer controladores y proveedores mediante inyección de dependencias.
-- **`src/app.controller.ts`**: capa HTTP; actualmente expone `GET /`.
-- **`src/app.service.ts`**: contiene la lógica invocada por el controlador, separada de la capa de transporte.
 - **`src/ventas/`**: módulo REST de ventas, con controlador, servicio, DTOs y entidad.
 - **`src/mock-internal-system/`**: receptor HTTP simulado, con persistencia e idempotencia independientes y escenarios de fallo controlables.
 - **`src/integration/`**: cliente HTTP y coordinación de intentos, con timeout, clave idempotente, clasificación de errores y persistencia del resultado.
 - **`src/processing/`**: worker programado, reclamo de ventas con PostgreSQL, lotes concurrentes y recuperación de trabajos abandonados.
-- **`src/app.controller.spec.ts`**: prueba unitaria del controlador.
 - **`test/`**: pruebas de extremo a extremo de la API, la recepción idempotente y el sistema interno simulado.
 - **`prisma/schema.prisma`**: define `ventas`, incluyendo identificación externa única, estado y reintentos, y `registros_internos`, la persistencia independiente del receptor simulado.
 - **`prisma7.config.ts`**: configura Prisma y obtiene `DATABASE_URL` desde las variables de entorno.
-- **`generated/prisma`**: cliente de Prisma generado; no se edita manualmente.
-- **`dist`**: salida compilada de la aplicación.
 
 El flujo principal es `POST /ventas` → persistencia local `PENDIENTE` → `ProcessingService` → `IntegrationService` → `InternalApiClient` → receptor interno. El resultado queda persistido y puede consultarse por el identificador externo.
 
@@ -49,6 +48,31 @@ La validación global transforma y valida el DTO, y rechaza la petición si cont
 
 ## Configuración y ejecución
 
+### Ejecución única con Docker (recomendada)
+
+Solo se requiere Docker con Docker Compose v2. Desde la raíz del proyecto, ejecuta:
+
+```bash
+docker compose up --build
+```
+
+Ese único comando construye la API e inicia PostgreSQL y pgAdmin. **No es necesario crear `.env`**: Compose utiliza los mismos valores locales documentados en `.env.example`. Para personalizarlos, copia ese archivo como `.env` antes de iniciar.
+
+Los servicios quedan disponibles en:
+
+- **API**: [http://localhost:3000](http://localhost:3000).
+- **PostgreSQL**: `localhost:5432`, base `dbventas`, usuario `usr_ventas` y contraseña `secret`.
+- **pgAdmin**: [http://localhost:8080](http://localhost:8080), con `admin@admin.com` / `secret`. Para registrar el servidor usa `postgres` como host y `5432` como puerto.
+
+PostgreSQL ejecuta `seed.sql` únicamente cuando inicializa un volumen vacío. Antes de cada arranque, la API ejecuta `prisma db push` para sincronizar el esquema con `prisma/schema.prisma`. Los datos se conservan entre ejecuciones.
+
+```bash
+docker compose down       # Detiene y elimina los contenedores; conserva los datos.
+docker compose down -v    # Además elimina los datos; el próximo inicio vuelve a ejecutar seed.sql.
+```
+
+### Desarrollo local sin Docker
+
 Se requiere Node.js, pnpm y una instancia de PostgreSQL.
 
 1. Instala las dependencias:
@@ -57,7 +81,7 @@ Se requiere Node.js, pnpm y una instancia de PostgreSQL.
    pnpm install
    ```
 
-2. Crea `.env` a partir de `.env.example` y completa las credenciales de PostgreSQL.
+2. Crea `.env` a partir de `.env.example` y ajusta la conexión de PostgreSQL si es necesario.
 3. Sincroniza el esquema, genera el cliente de Prisma e inicia el servidor en modo desarrollo:
 
    ```bash
