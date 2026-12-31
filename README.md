@@ -4,10 +4,11 @@ Base de una API REST para la gestión de ventas, desarrollada con **NestJS, Type
 
 ## Estructura del proyecto
 
-- **`src/main.ts`**: punto de entrada; crea la aplicación NestJS y la inicia en el puerto definido por `PORT` (3000 por defecto).
+- **`src/main.ts`**: punto de entrada; carga las variables de `.env`, crea la aplicación NestJS y la inicia en el puerto definido por `PORT` (3000 por defecto).
 - **`src/app.module.ts`**: módulo raíz, encargado de componer controladores y proveedores mediante inyección de dependencias.
 - **`src/app.controller.ts`**: capa HTTP; actualmente expone `GET /`.
 - **`src/app.service.ts`**: contiene la lógica invocada por el controlador, separada de la capa de transporte.
+- **`src/ventas/`**: módulo REST de ventas, con controlador, servicio, DTOs y entidad.
 - **`src/app.controller.spec.ts`**: prueba unitaria del controlador.
 - **`test/app.e2e-spec.ts`**: prueba de extremo a extremo del endpoint principal.
 - **`prisma/schema.prisma`**: define el modelo `ventas`, incluyendo identificación externa única, datos de la operación, estado, reintentos y borrado lógico.
@@ -15,7 +16,31 @@ Base de una API REST para la gestión de ventas, desarrollada con **NestJS, Type
 - **`generated/prisma`**: cliente de Prisma generado; no se edita manualmente.
 - **`dist`**: salida compilada de la aplicación.
 
-El flujo actual es `GET /` → `AppController` → `AppService`, con respuesta `Hello World!`. El esquema de persistencia ya está definido; la integración de los casos de negocio de ventas con la API aún no está implementada.
+El flujo actual es `GET /` → `AppController` → `AppService`, con respuesta `Hello World!`. El módulo de ventas integra la API con PostgreSQL mediante Prisma y `PrismaService`.
+
+## API de ventas
+
+| Método | Ruta | Descripción |
+| --- | --- | --- |
+| `POST` | `/ventas` | Crea una venta. |
+| `GET` | `/ventas` | Lista todas las ventas. |
+| `GET` | `/ventas/:id` | Obtiene una venta por su ID. |
+| `PATCH` | `/ventas/:id` | Actualiza parcialmente una venta. |
+| `DELETE` | `/ventas/:id` | Elimina una venta. |
+
+Ejemplo de cuerpo JSON para crear una venta:
+
+```json
+{
+  "venta_externa_id": "EXT-2026-0001",
+  "vendedor_id": "VEN-001",
+  "monto_venta": 1500.75,
+  "estado": "PENDIENTE",
+  "fecha_compra": "2026-12-30T10:30:00.000Z"
+}
+```
+
+`venta_externa_id` debe ser único y `monto_venta` debe ser positivo, con un máximo de tres decimales. `fecha_compra` es opcional; si se omite, la base de datos asigna la fecha actual.
 
 ## Configuración y ejecución
 
@@ -48,7 +73,11 @@ pnpm build      # Compilación de producción
 
 ## Comandos de referencia
 
-Comandos originales de instalación e inicialización de Prisma:
+Esta sección documenta cómo se incorporaron las dependencias y herramientas del proyecto. Sirve como referencia para reproducir o revisar esa configuración; **no es necesario ejecutarla en cada instalación**, porque las dependencias ya están declaradas en `package.json`. Para la puesta en marcha habitual, sigue los pasos de **Configuración y ejecución**.
+
+### Prisma, PostgreSQL y variables de entorno
+
+Instalación del cliente de Prisma, su adaptador para PostgreSQL y las utilidades empleadas para cargar `DATABASE_URL` desde `.env`:
 
 ```bash
 pnpm add @prisma/client@7 @prisma/adapter-pg@7 pg
@@ -62,3 +91,16 @@ pnpm exec prisma -v
 pnpm exec prisma db pull
 pnpm exec prisma generate
 ```
+
+El bloque también incluye la aprobación de scripts de dependencias en pnpm, la inicialización de Prisma, la comprobación de la versión instalada, la introspección de una base de datos existente y la generación del cliente tipado. La API utiliza el cliente generado en `generated/prisma` para acceder a PostgreSQL mediante `PrismaService`.
+
+### Validación de datos e identificadores
+
+Dependencias utilizadas para validar los DTOs de entrada y generar identificadores únicos para las ventas:
+
+```bash
+pnpm add class-validator class-transformer
+pnpm add uuid
+```
+
+`class-validator` y `class-transformer` permiten validar y transformar los datos recibidos por la API, mientras que `uuid` genera el identificador interno de cada venta antes de persistirla.
