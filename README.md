@@ -11,6 +11,7 @@ Base de una API REST para la gestión de ventas, desarrollada con **NestJS, Type
 - **`src/ventas/`**: módulo REST de ventas, con controlador, servicio, DTOs y entidad.
 - **`src/mock-internal-system/`**: receptor HTTP simulado, con persistencia e idempotencia independientes y escenarios de fallo controlables.
 - **`src/integration/`**: cliente HTTP y coordinación de intentos, con timeout, clave idempotente, clasificación de errores y persistencia del resultado.
+- **`src/processing/`**: worker programado, reclamo de ventas con PostgreSQL, lotes concurrentes y recuperación de trabajos abandonados.
 - **`src/app.controller.spec.ts`**: prueba unitaria del controlador.
 - **`test/`**: pruebas de extremo a extremo de la API, la recepción idempotente y el sistema interno simulado.
 - **`prisma/schema.prisma`**: define `ventas`, incluyendo identificación externa única, estado y reintentos, y `registros_internos`, la persistencia independiente del receptor simulado.
@@ -69,6 +70,8 @@ Se requiere Node.js, pnpm y una instancia de PostgreSQL.
 
    Para simplificar la puesta en marcha del ejercicio se utiliza `prisma db push`; el proyecto no mantiene todavía un historial de migraciones.
 
+`PrismaService` configura `TimeZone=UTC` en las conexiones de `@prisma/adapter-pg`. Esto evita el desplazamiento de valores `TIMESTAMPTZ` que la versión 7 del adaptador puede producir cuando PostgreSQL usa otra zona horaria, y mantiene coherentes las fechas escritas por Prisma con las comparaciones `NOW()` del worker.
+
 La aplicación queda disponible en `http://localhost:3000`.
 
 ## Sistema interno simulado
@@ -123,7 +126,7 @@ El cliente no programa reintentos ni cambia estados; esas responsabilidades pert
 
 ## Coordinación de la integración
 
-`IntegrationService.procesar(venta)` ejecuta un intento para una venta que ya está en `PROCESANDO`. La transición desde `PENDIENTE` o `REINTENTO_PENDIENTE` y el bloqueo de la fila corresponderán al futuro `ProcessingService`; mantener esta precondición evita que la coordinación HTTP y el reclamo concurrente queden acoplados.
+`IntegrationService.procesar(venta)` ejecuta un intento para una venta que ya está en `PROCESANDO`. La transición desde `PENDIENTE` o `REINTENTO_PENDIENTE` y el bloqueo de la fila corresponden a `ProcessingService`; mantener esta precondición evita que la coordinación HTTP y el reclamo concurrente queden acoplados.
 
 Cada intento incrementa `contador_intentos` y actualiza `fecha_ultimo_intento`. El resultado se conserva en PostgreSQL:
 
@@ -135,7 +138,20 @@ Cada intento incrementa `contador_intentos` y actualiza `fecha_ultimo_intento`. 
 
 El máximo se configura con `INTEGRATION_MAX_ATTEMPTS`. La espera usa backoff exponencial a partir de `INTEGRATION_RETRY_BASE_DELAY_MS`: base, 2 × base, 4 × base, etc. Al terminar cualquier intento se limpia `procesando_desde`.
 
-Todavía no existe un scheduler que reclame ventas automáticamente. Por tanto, una venta recibida mediante `POST /ventas` permanece `PENDIENTE` hasta que se incorpore ese bloque; las transiciones actuales se ejercitan directamente en las pruebas de `IntegrationService`.
+## Procesamiento asíncrono
+
+Con `PROCESSING_ENABLED=true`, `ProcessingService` ejecuta una pasada cada segundo. Una venta aceptada por `POST /ventas` queda `PENDIENTE` y el worker la reclama sin mantener abierta la petición HTTP del sistema externo.
+
+Cada pasada:
+
+1. Recupera trabajos `PROCESANDO` cuya antigüedad supera `PROCESSING_STALE_AFTER_MS`. Si todavía tienen intentos disponibles vuelven a `REINTENTO_PENDIENTE`; en caso contrario quedan `FALLIDA`.
+2. Reclama hasta `PROCESSING_BATCH_SIZE` ventas pendientes o reintentos cuya fecha ya llegó.
+3. Las marca como `PROCESANDO` y confirma la transacción antes de ejecutar cualquier llamada HTTP.
+4. Procesa el lote con concurrencia acotada por su tamaño y deja que `IntegrationService` persista cada resultado.
+
+El reclamo utiliza `FOR UPDATE SKIP LOCKED` dentro de una transacción PostgreSQL. Si varias instancias ejecutan el scheduler, todas pueden trabajar en paralelo porque cada una bloquea y reclama filas distintas; no se utiliza un lock en memoria para coordinar instancias. El guard `running` solamente evita solapar pasadas dentro del mismo proceso.
+
+La entrega es **al menos una vez**. La restricción única local, el reclamo con bloqueo y la clave idempotente del receptor evitan duplicados incluso cuando un timeout o una recuperación obliga a repetir una llamada.
 
 ## Verificación
 
@@ -145,3 +161,5 @@ pnpm test:e2e   # Pruebas de extremo a extremo
 pnpm lint       # Análisis estático
 pnpm build      # Compilación de producción
 ```
+
+Las pruebas E2E usan una base independiente, derivada de `DATABASE_URL` añadiendo `_test` al nombre. El setup la crea si no existe y sincroniza el esquema antes de ejecutarlas; por ello el usuario de PostgreSQL necesita permiso para crear la base la primera vez y para crear tablas en ella. `TEST_DATABASE_URL` permite indicar otra ubicación. Los archivos E2E se ejecutan en serie porque el worker consulta el conjunto completo de ventas pendientes, y el scheduler temporal se desactiva durante las pruebas para invocarlo manualmente de forma determinista.

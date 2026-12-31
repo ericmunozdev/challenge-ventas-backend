@@ -2,6 +2,10 @@ import { Injectable } from '@nestjs/common';
 import type { ventas } from '../../generated/prisma/client.js';
 import { PrismaService } from '../database/prisma.service.js';
 import { InternalApiError } from './errors/internal-api.error.js';
+import {
+  getIntegrationMaxAttempts,
+  getIntegrationRetryBaseDelayMs,
+} from './integration.config.js';
 import { InternalApiClient } from './internal-api.client.js';
 
 @Injectable()
@@ -55,7 +59,8 @@ export class IntegrationService {
     attemptedAt: Date,
   ) {
     const attempts = venta.contador_intentos + 1;
-    const shouldRetry = error.retryable && attempts < this.getMaxAttempts();
+    const shouldRetry =
+      error.retryable && attempts < getIntegrationMaxAttempts();
 
     return this.prisma.ventas.update({
       where: { id: venta.id, estado: 'PROCESANDO' },
@@ -78,27 +83,7 @@ export class IntegrationService {
   }
 
   private calculateNextAttempt(attempts: number) {
-    const delayMs = this.getRetryBaseDelayMs() * 2 ** (attempts - 1);
+    const delayMs = getIntegrationRetryBaseDelayMs() * 2 ** (attempts - 1);
     return new Date(Date.now() + delayMs);
-  }
-
-  private getMaxAttempts() {
-    const configuredAttempts = Number(
-      process.env.INTEGRATION_MAX_ATTEMPTS ?? '3',
-    );
-
-    return Number.isInteger(configuredAttempts) && configuredAttempts > 0
-      ? configuredAttempts
-      : 3;
-  }
-
-  private getRetryBaseDelayMs() {
-    const configuredDelay = Number(
-      process.env.INTEGRATION_RETRY_BASE_DELAY_MS ?? '1000',
-    );
-
-    return Number.isFinite(configuredDelay) && configuredDelay >= 0
-      ? configuredDelay
-      : 1000;
   }
 }
