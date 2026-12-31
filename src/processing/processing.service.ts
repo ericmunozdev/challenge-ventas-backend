@@ -1,20 +1,46 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { Interval } from '@nestjs/schedule';
+import {
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+} from '@nestjs/common';
+import { SchedulerRegistry } from '@nestjs/schedule';
 import { PrismaService } from '../database/prisma.service.js';
 import { getIntegrationMaxAttempts } from '../integration/integration.config.js';
 import { IntegrationService } from '../integration/integration.service.js';
+import {
+  getProcessingBatchSize,
+  getProcessingPollIntervalMs,
+  getProcessingStaleAfterMs,
+  PROCESSING_INTERVAL_NAME,
+} from './processing.config.js';
 
 @Injectable()
-export class ProcessingService {
+export class ProcessingService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(ProcessingService.name);
   private running = false;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly integrationService: IntegrationService,
+    private readonly schedulerRegistry: SchedulerRegistry,
   ) {}
 
-  @Interval('ventas-pendientes', 1000)
+  onModuleInit() {
+    const interval = setInterval(() => {
+      void this.procesarAutomaticamente().catch((error: unknown) => {
+        const reason = error instanceof Error ? error.stack : String(error);
+        this.logger.error('Error en la pasada programada de ventas', reason);
+      });
+    }, getProcessingPollIntervalMs());
+
+    this.schedulerRegistry.addInterval(PROCESSING_INTERVAL_NAME, interval);
+  }
+
+  onModuleDestroy() {
+    this.schedulerRegistry.deleteInterval(PROCESSING_INTERVAL_NAME);
+  }
+
   async procesarAutomaticamente() {
     if (process.env.PROCESSING_ENABLED === 'false') {
       return;
@@ -56,7 +82,7 @@ export class ProcessingService {
 
   async reclamarLote() {
     const claimedAt = new Date();
-    const batchSize = this.getBatchSize();
+    const batchSize = getProcessingBatchSize();
     const maxAttempts = getIntegrationMaxAttempts();
 
     return this.prisma.$transaction(async (tx) => {
@@ -97,7 +123,7 @@ export class ProcessingService {
   async recuperarAbandonadas() {
     const recoveredAt = new Date();
     const staleBefore = new Date(
-      recoveredAt.getTime() - this.getStaleProcessingMs(),
+      recoveredAt.getTime() - getProcessingStaleAfterMs(),
     );
     const abandonedSales = await this.prisma.ventas.findMany({
       where: {
@@ -154,25 +180,5 @@ export class ProcessingService {
         });
       }
     });
-  }
-
-  private getBatchSize() {
-    const configuredBatchSize = Number(
-      process.env.PROCESSING_BATCH_SIZE ?? '5',
-    );
-
-    return Number.isInteger(configuredBatchSize) && configuredBatchSize > 0
-      ? configuredBatchSize
-      : 5;
-  }
-
-  private getStaleProcessingMs() {
-    const configuredStaleMs = Number(
-      process.env.PROCESSING_STALE_AFTER_MS ?? '30000',
-    );
-
-    return Number.isFinite(configuredStaleMs) && configuredStaleMs > 0
-      ? configuredStaleMs
-      : 30000;
   }
 }

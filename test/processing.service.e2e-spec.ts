@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { SchedulerRegistry } from '@nestjs/schedule';
 import { Test } from '@nestjs/testing';
 import { config } from 'dotenv';
 import { expand } from 'dotenv-expand';
@@ -24,6 +25,7 @@ describe('ProcessingService (e2e)', () => {
   let prisma: PrismaService;
   let integrationService: IntegrationService;
   let processingService: ProcessingService;
+  let schedulerRegistry: SchedulerRegistry;
   const externalSaleIds: string[] = [];
   const previousEnvironment = {
     INTERNAL_API_URL: process.env.INTERNAL_API_URL,
@@ -34,6 +36,7 @@ describe('ProcessingService (e2e)', () => {
       process.env.INTEGRATION_RETRY_BASE_DELAY_MS,
     PROCESSING_BATCH_SIZE: process.env.PROCESSING_BATCH_SIZE,
     PROCESSING_STALE_AFTER_MS: process.env.PROCESSING_STALE_AFTER_MS,
+    PROCESSING_POLL_INTERVAL_MS: process.env.PROCESSING_POLL_INTERVAL_MS,
   };
 
   const createSale = (options: CreateSaleOptions = {}) => {
@@ -56,6 +59,8 @@ describe('ProcessingService (e2e)', () => {
   };
 
   beforeAll(async () => {
+    process.env.PROCESSING_POLL_INTERVAL_MS = '50';
+
     const moduleFixture = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
@@ -76,6 +81,7 @@ describe('ProcessingService (e2e)', () => {
     prisma = app.get(PrismaService);
     integrationService = app.get(IntegrationService);
     processingService = app.get(ProcessingService);
+    schedulerRegistry = app.get(SchedulerRegistry);
   });
 
   beforeEach(() => {
@@ -237,8 +243,16 @@ describe('ProcessingService (e2e)', () => {
 
   it('permite que dos workers reclamen sin tomar la misma venta', async () => {
     const sale = await createSale();
-    const firstWorker = new ProcessingService(prisma, integrationService);
-    const secondWorker = new ProcessingService(prisma, integrationService);
+    const firstWorker = new ProcessingService(
+      prisma,
+      integrationService,
+      schedulerRegistry,
+    );
+    const secondWorker = new ProcessingService(
+      prisma,
+      integrationService,
+      schedulerRegistry,
+    );
 
     const [firstBatch, secondBatch] = await Promise.all([
       firstWorker.reclamarLote(),
@@ -285,7 +299,7 @@ describe('ProcessingService (e2e)', () => {
           contador_intentos: 1,
         });
       },
-      { timeout: 3000, interval: 50 },
+      { timeout: 500, interval: 20 },
     );
   });
 });

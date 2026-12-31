@@ -14,7 +14,7 @@ Servicio de recepción e integración asíncrona de ventas, desarrollado con **N
 - **`src/mock-internal-system/`**: receptor HTTP simulado, con persistencia e idempotencia independientes y escenarios de fallo controlables.
 - **`src/integration/`**: cliente HTTP y coordinación de intentos, con timeout, clave idempotente, clasificación de errores y persistencia del resultado.
 - **`src/processing/`**: worker programado, reclamo de ventas con PostgreSQL, lotes concurrentes y recuperación de trabajos abandonados.
-- **`test/`**: pruebas de extremo a extremo de la API, la recepción idempotente y el sistema interno simulado.
+- **`test/`**: pruebas de extremo a extremo de la API, el receptor, la integración, el worker y el flujo completo. Las pruebas unitarias están junto al código en `src/`.
 - **`prisma/schema.prisma`**: define `ventas`, incluyendo identificación externa única, estado y reintentos, y `registros_internos`, la persistencia independiente del receptor simulado.
 - **`prisma7.config.ts`**: configura Prisma y obtiene `DATABASE_URL` desde las variables de entorno.
 
@@ -106,13 +106,29 @@ curl -X POST http://localhost:3000/ventas \
   -d '{"venta_externa_id":"EXT-2026-0001","vendedor_id":"VEN-001","monto_venta":1500.75,"fecha_compra":"2026-12-30T10:30:00.000Z"}'
 ```
 
-Después de aproximadamente un segundo, consulta el estado:
+Consulta el estado inmediatamente y vuelve a consultarlo cuando haya pasado el intervalo del worker:
 
 ```bash
 curl http://localhost:3000/ventas/externalsale/EXT-2026-0001
 ```
 
 El estado debería cambiar de `PENDIENTE` a `REGISTRADA` e incluir `registro_interno_id`. Para simular indisponibilidad, configura `INTERNAL_API_MOCK_SCENARIO=error-503` y reinicia la aplicación. Retírala y reinicia nuevamente para volver al escenario exitoso.
+
+### Tiempos configurables para las pruebas
+
+Las variables temporales tienen propósitos diferentes y se configuran independientemente en `.env`:
+
+| Variable                          | Qué controla                                                            | Valor predeterminado |
+| --------------------------------- | ----------------------------------------------------------------------- | -------------------- |
+| `PROCESSING_POLL_INTERVAL_MS`     | Cada cuánto busca el worker ventas pendientes o reintentos vencidos.    | 1000 ms.             |
+| `INTEGRATION_RETRY_BASE_DELAY_MS` | Espera base después de un fallo temporal; se duplica en cada reintento. | 1000 ms.             |
+| `INTERNAL_API_TIMEOUT_MS`         | Tiempo máximo de espera de cada llamada al sistema interno.             | 500 ms.              |
+| `MOCK_INTERNAL_DELAY_MS`          | Retardo artificial del mock solamente en el escenario `timeout`.        | 1000 ms.             |
+| `PROCESSING_STALE_AFTER_MS`       | Antigüedad a partir de la cual un trabajo `PROCESANDO` se recupera.     | 30000 ms.            |
+
+Para observar `PENDIENTE` con más calma, usa `PROCESSING_POLL_INTERVAL_MS=10000` y vuelve a crear el contenedor de la API o reinicia el proceso local. La venta podrá permanecer pendiente hasta aproximadamente diez segundos, según el momento del próximo ciclo. Para que los reintentos también sean más visibles, puedes usar `INTEGRATION_RETRY_BASE_DELAY_MS=5000`.
+
+Si cambias código y variables en Docker, aplica ambos con `docker compose up --build`. Si solamente cambias `.env`, basta con `docker compose up --force-recreate api`.
 
 ## Sistema interno simulado
 
@@ -180,7 +196,7 @@ El máximo se configura con `INTEGRATION_MAX_ATTEMPTS`. La espera usa backoff ex
 
 ## Procesamiento asíncrono
 
-Con `PROCESSING_ENABLED=true`, `ProcessingService` ejecuta una pasada cada segundo. Una venta aceptada por `POST /ventas` queda `PENDIENTE` y el worker la reclama sin mantener abierta la petición HTTP del sistema externo.
+Con `PROCESSING_ENABLED=true`, `ProcessingService` crea un intervalo dinámico según `PROCESSING_POLL_INTERVAL_MS` y ejecuta una pasada en cada ciclo. Una venta aceptada por `POST /ventas` queda `PENDIENTE` y el worker la reclama sin mantener abierta la petición HTTP del sistema externo.
 
 Cada pasada:
 
@@ -239,4 +255,4 @@ pnpm lint       # Análisis estático
 pnpm build      # Compilación de producción
 ```
 
-Las pruebas E2E usan una base independiente, derivada de `DATABASE_URL` añadiendo `_test` al nombre. El setup la crea si no existe y sincroniza el esquema antes de ejecutarlas; por ello el usuario de PostgreSQL necesita permiso para crear la base la primera vez y para crear tablas en ella. `TEST_DATABASE_URL` permite indicar otra ubicación. Los archivos E2E se ejecutan en serie porque el worker consulta el conjunto completo de ventas pendientes, y el scheduler temporal se desactiva durante las pruebas para invocarlo manualmente de forma determinista.
+Las pruebas E2E usan una base independiente, derivada de `DATABASE_URL` añadiendo `_test` al nombre. El setup la crea si no existe y sincroniza el esquema antes de ejecutarlas; por ello el usuario de PostgreSQL necesita permiso para crear la base la primera vez y para crear tablas en ella. `TEST_DATABASE_URL` permite indicar otra ubicación. Los archivos E2E se ejecutan en serie porque el worker consulta el conjunto completo de ventas pendientes. El scheduler está desactivado por defecto para invocarlo manualmente de forma determinista; una prueba específica lo reactiva con un intervalo de 50 ms y comprueba el procesamiento automático.
