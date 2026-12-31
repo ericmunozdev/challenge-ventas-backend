@@ -10,6 +10,7 @@ Base de una API REST para la gestión de ventas, desarrollada con **NestJS, Type
 - **`src/app.service.ts`**: contiene la lógica invocada por el controlador, separada de la capa de transporte.
 - **`src/ventas/`**: módulo REST de ventas, con controlador, servicio, DTOs y entidad.
 - **`src/mock-internal-system/`**: receptor HTTP simulado, con persistencia e idempotencia independientes y escenarios de fallo controlables.
+- **`src/integration/`**: cliente HTTP del sistema interno, con timeout, clave idempotente y clasificación de errores.
 - **`src/app.controller.spec.ts`**: prueba unitaria del controlador.
 - **`test/`**: pruebas de extremo a extremo de la API, la recepción idempotente y el sistema interno simulado.
 - **`prisma/schema.prisma`**: define `ventas`, incluyendo identificación externa única, estado y reintentos, y `registros_internos`, la persistencia independiente del receptor simulado.
@@ -103,6 +104,23 @@ curl -X POST http://localhost:3000/mock-internal-system/ventas \
   }'
 ```
 
+## Cliente de integración
+
+`InternalApiClient` encapsula la llamada al receptor mediante `fetch` nativo. Envía `venta_externa_id` como `Idempotency-Key`, aplica `INTERNAL_API_TIMEOUT_MS` y valida que una respuesta exitosa contenga un identificador interno y el mismo identificador externo enviado.
+
+La URL se configura con `INTERNAL_API_URL`. Para las pruebas manuales contra el mock, `INTERNAL_API_MOCK_SCENARIO` permite propagar uno de sus escenarios sin cambiar el código del cliente.
+
+Los errores se representan como `InternalApiError` y contienen `kind`, `retryable` y, para respuestas HTTP, `status`:
+
+| `kind`             | Significado                                 | ¿Reintentable?                      |
+| ------------------ | ------------------------------------------- | ----------------------------------- |
+| `TIMEOUT`          | La llamada superó el tiempo configurado.    | Sí.                                 |
+| `CONNECTION`       | No fue posible completar la comunicación.   | Sí.                                 |
+| `HTTP_STATUS`      | El receptor devolvió un estado no exitoso.  | Para 408, 429, 500, 502, 503 y 504. |
+| `INVALID_RESPONSE` | Un 2xx no contiene una confirmación válida. | No.                                 |
+
+El cliente no programa reintentos ni cambia estados todavía; esas responsabilidades corresponderán al procesamiento posterior. El caso de timeout ya está probado de extremo a extremo: el mock persiste, el cliente aborta y un segundo intento con la misma clave recupera el mismo registro sin duplicarlo.
+
 ## Verificación
 
 ```bash
@@ -111,37 +129,3 @@ pnpm test:e2e   # Pruebas de extremo a extremo
 pnpm lint       # Análisis estático
 pnpm build      # Compilación de producción
 ```
-
-## Comandos de referencia
-
-Esta sección documenta cómo se incorporaron las dependencias y herramientas del proyecto. Sirve como referencia para reproducir o revisar esa configuración; **no es necesario ejecutarla en cada instalación**, porque las dependencias ya están declaradas en `package.json`. Para la puesta en marcha habitual, sigue los pasos de **Configuración y ejecución**.
-
-### Prisma, PostgreSQL y variables de entorno
-
-Instalación del cliente de Prisma, su adaptador para PostgreSQL y las utilidades empleadas para cargar `DATABASE_URL` desde `.env`:
-
-```bash
-pnpm add @prisma/client@7 @prisma/adapter-pg@7 pg
-pnpm add dotenv@18 dotenv-expand@12
-pnpm add -D prisma@7 @types/pg
-pnpm approve-builds
-
-pnpm prisma init --datasource-provider postgresql --no-skills
-
-pnpm exec prisma -v
-pnpm exec prisma db pull
-pnpm exec prisma generate
-```
-
-El bloque también incluye la aprobación de scripts de dependencias en pnpm, la inicialización de Prisma, la comprobación de la versión instalada, la introspección de una base de datos existente y la generación del cliente tipado. La API utiliza el cliente generado en `generated/prisma` para acceder a PostgreSQL mediante `PrismaService`.
-
-### Validación de datos e identificadores
-
-Dependencias utilizadas para validar los DTOs de entrada y generar identificadores únicos para las ventas:
-
-```bash
-pnpm add class-validator class-transformer
-pnpm add uuid
-```
-
-`class-validator` y `class-transformer` permiten validar y transformar los datos recibidos por la API, mientras que `uuid` genera el identificador interno de cada venta antes de persistirla.
