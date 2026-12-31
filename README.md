@@ -25,6 +25,7 @@ El flujo actual es `GET /` → `AppController` → `AppService`, con respuesta `
 | `POST` | `/ventas` | Crea una venta. |
 | `GET` | `/ventas` | Lista todas las ventas. |
 | `GET` | `/ventas/:id` | Obtiene una venta por su ID. |
+| `GET` | `/ventas/externalsale/:id` | Obtiene una venta por su ID externo. |
 | `PATCH` | `/ventas/:id` | Actualiza parcialmente una venta. |
 | `DELETE` | `/ventas/:id` | Elimina una venta. |
 

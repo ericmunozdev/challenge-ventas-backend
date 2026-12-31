@@ -1,4 +1,13 @@
-import { Controller, Get, Post, Body, Patch, Param, Delete } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Body,
+  Patch,
+  Param,
+  Delete,
+  BadRequestException,
+} from '@nestjs/common';
 import { VentasService } from './ventas.service.js';
 import { CreateVentaDto } from './dto/create-venta.dto.js';
 import { UpdateVentaDto } from './dto/update-venta.dto.js';
@@ -30,5 +39,14 @@ export class VentasController {
   @Delete(':id')
   remove(@Param('id') id: string) {
     return this.ventasService.remove(id);
+  }
+
+  @Get('externalsale/:id')
+  findOneByExternalSaleId(@Param('id') externalSaleId: string) {
+    if (!externalSaleId) {
+      throw new BadRequestException('externalSaleId no puede estar vacío');
+    }
+
+    return this.ventasService.findOneByExternalSaleId(externalSaleId);
   }
 }

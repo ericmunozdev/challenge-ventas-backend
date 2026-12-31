@@ -51,4 +51,11 @@ export class VentasService {
       omit: this.omit,
     });
   }
+
+  findOneByExternalSaleId(externalSaleId: string) {
+    return this.prisma.ventas.findUnique({
+      where: { venta_externa_id: externalSaleId },
+      omit: this.omit,
+    });
+  }
 }
