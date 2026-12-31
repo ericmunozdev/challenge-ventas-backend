@@ -2,7 +2,6 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../database/prisma.service.js';
 import { CreateVentaDto } from './dto/create-venta.dto.js';
-import { UpdateVentaDto } from './dto/update-venta.dto.js';
 import { v4 as uuid } from 'uuid';
 
 @Injectable()
@@ -59,21 +58,6 @@ export class VentasService {
 
   findOne(id: string) {
     return this.prisma.ventas.findUnique({
-      where: { id },
-      omit: this.omit,
-    });
-  }
-
-  update(id: string, updateVentaDto: UpdateVentaDto) {
-    return this.prisma.ventas.update({
-      where: { id },
-      data: updateVentaDto,
-      omit: this.omit,
-    });
-  }
-
-  remove(id: string) {
-    return this.prisma.ventas.delete({
       where: { id },
       omit: this.omit,
     });

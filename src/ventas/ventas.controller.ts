@@ -3,9 +3,7 @@ import {
   Get,
   Post,
   Body,
-  Patch,
   Param,
-  Delete,
   BadRequestException,
   HttpStatus,
   Res,
@@ -13,7 +11,6 @@ import {
 import type { Response } from 'express';
 import { VentasService } from './ventas.service.js';
 import { CreateVentaDto } from './dto/create-venta.dto.js';
-import { UpdateVentaDto } from './dto/update-venta.dto.js';
 
 @Controller('ventas')
 export class VentasController {
@@ -38,16 +35,6 @@ export class VentasController {
   @Get(':id')
   findOne(@Param('id') id: string) {
     return this.ventasService.findOne(id);
-  }
-
-  @Patch(':id')
-  update(@Param('id') id: string, @Body() updateVentaDto: UpdateVentaDto) {
-    return this.ventasService.update(id, updateVentaDto);
-  }
-
-  @Delete(':id')
-  remove(@Param('id') id: string) {
-    return this.ventasService.remove(id);
   }
 
   @Get('externalsale/:id')

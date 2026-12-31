@@ -1,6 +1,6 @@
 # Ventas Backend
 
-Base de una API REST para la gestión de ventas, desarrollada con **NestJS, TypeScript y módulos ES**. Utiliza **Prisma** como capa de acceso a datos y **PostgreSQL** como base de datos. El proyecto incluye configuración para pruebas con Vitest y Supertest, análisis estático con Oxlint y formato con Prettier.
+Servicio de recepción e integración asíncrona de ventas, desarrollado con **NestJS, TypeScript y módulos ES**. Utiliza **Prisma** y **PostgreSQL** para persistencia, idempotencia y coordinación del worker. Incluye un sistema interno simulado, pruebas con Vitest y Supertest, análisis estático con Oxlint y formato con Prettier.
 
 ## Estructura del proyecto
 
@@ -19,18 +19,16 @@ Base de una API REST para la gestión de ventas, desarrollada con **NestJS, Type
 - **`generated/prisma`**: cliente de Prisma generado; no se edita manualmente.
 - **`dist`**: salida compilada de la aplicación.
 
-El flujo actual es `GET /` → `AppController` → `AppService`, con respuesta `Hello World!`. El módulo de ventas integra la API con PostgreSQL mediante Prisma y `PrismaService`.
+El flujo principal es `POST /ventas` → persistencia local `PENDIENTE` → `ProcessingService` → `IntegrationService` → `InternalApiClient` → receptor interno. El resultado queda persistido y puede consultarse por el identificador externo.
 
 ## API de ventas
 
-| Método   | Ruta                       | Descripción                                                               |
-| -------- | -------------------------- | ------------------------------------------------------------------------- |
-| `POST`   | `/ventas`                  | Recibe una venta de forma idempotente y la deja pendiente de integración. |
-| `GET`    | `/ventas`                  | Lista todas las ventas.                                                   |
-| `GET`    | `/ventas/:id`              | Obtiene una venta por su ID.                                              |
-| `GET`    | `/ventas/externalsale/:id` | Obtiene una venta por su ID externo.                                      |
-| `PATCH`  | `/ventas/:id`              | Actualiza parcialmente una venta.                                         |
-| `DELETE` | `/ventas/:id`              | Elimina una venta.                                                        |
+| Método | Ruta                       | Descripción                                                               |
+| ------ | -------------------------- | ------------------------------------------------------------------------- |
+| `POST` | `/ventas`                  | Recibe una venta de forma idempotente y la deja pendiente de integración. |
+| `GET`  | `/ventas`                  | Lista todas las ventas.                                                   |
+| `GET`  | `/ventas/:id`              | Obtiene una venta por su ID.                                              |
+| `GET`  | `/ventas/externalsale/:id` | Obtiene una venta por su ID externo.                                      |
 
 Ejemplo de cuerpo JSON para crear una venta:
 
@@ -73,6 +71,24 @@ Se requiere Node.js, pnpm y una instancia de PostgreSQL.
 `PrismaService` configura `TimeZone=UTC` en las conexiones de `@prisma/adapter-pg`. Esto evita el desplazamiento de valores `TIMESTAMPTZ` que la versión 7 del adaptador puede producir cuando PostgreSQL usa otra zona horaria, y mantiene coherentes las fechas escritas por Prisma con las comparaciones `NOW()` del worker.
 
 La aplicación queda disponible en `http://localhost:3000`.
+
+### Probar el flujo principal
+
+Recibe una venta y repite la llamada para comprobar que devuelve el mismo recurso sin insertar otro:
+
+```bash
+curl -X POST http://localhost:3000/ventas \
+  -H "Content-Type: application/json" \
+  -d '{"venta_externa_id":"EXT-2026-0001","vendedor_id":"VEN-001","monto_venta":1500.75,"fecha_compra":"2026-12-30T10:30:00.000Z"}'
+```
+
+Después de aproximadamente un segundo, consulta el estado:
+
+```bash
+curl http://localhost:3000/ventas/externalsale/EXT-2026-0001
+```
+
+El estado debería cambiar de `PENDIENTE` a `REGISTRADA` e incluir `registro_interno_id`. Para simular indisponibilidad, configura `INTERNAL_API_MOCK_SCENARIO=error-503` y reinicia la aplicación. Retírala y reinicia nuevamente para volver al escenario exitoso.
 
 ## Sistema interno simulado
 
@@ -152,6 +168,43 @@ Cada pasada:
 El reclamo utiliza `FOR UPDATE SKIP LOCKED` dentro de una transacción PostgreSQL. Si varias instancias ejecutan el scheduler, todas pueden trabajar en paralelo porque cada una bloquea y reclama filas distintas; no se utiliza un lock en memoria para coordinar instancias. El guard `running` solamente evita solapar pasadas dentro del mismo proceso.
 
 La entrega es **al menos una vez**. La restricción única local, el reclamo con bloqueo y la clave idempotente del receptor evitan duplicados incluso cuando un timeout o una recuperación obliga a repetir una llamada.
+
+## Decisiones técnicas y supuestos
+
+| Tema                    | Decisión y trade-off                                                                                                                                                         |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Duplicados de entrada   | Se resuelven en código y en PostgreSQL. El código recupera la venta existente ante `P2002`; la restricción única es la garantía final bajo concurrencia.                     |
+| Identificadores         | `venta_externa_id` es la clave estable del emisor, `ventas.id` es el UUID local y `registro_interno_id` pertenece al receptor.                                               |
+| Sistema interno caído   | Se responde 202 únicamente después de persistir la aceptación. El worker reintenta después, evitando acoplar la latencia del emisor a la disponibilidad del receptor.        |
+| Venta inválida          | Se rechaza con 400 antes de persistir. No se reintenta ni se mezcla con las ventas aceptadas que fallaron durante la integración.                                            |
+| Reintentos y timeout    | Timeout, red y estados temporales son reintentables; los errores de negocio no. Un timeout es un resultado incierto, por lo que el reintento reutiliza la clave idempotente. |
+| Fallo definitivo        | Al agotar intentos o recibir un error definitivo, la venta queda `FALLIDA` con su error para revisión. Un duplicado no la reactiva.                                          |
+| PostgreSQL como cola    | Evita infraestructura adicional y es suficiente para el volumen del ejercicio. Se asume entrega al menos una vez, no “exactamente una vez” distribuida.                      |
+| Payload de un duplicado | Se asume que el emisor reintenta el mismo contenido. Actualmente no se calcula un hash para rechazar el mismo ID con datos diferentes.                                       |
+
+## Cobertura y límites
+
+### Escenarios probados
+
+- Duplicados secuenciales y concurrentes, tanto en la API como en el receptor.
+- Flujo completo con ocho `POST` paralelos y una sola venta local e interna.
+- Validación sin persistencia, consulta por ID externo y 404.
+- Éxito, HTTP 500, 503 y 422, respuesta inválida y fallo de conexión.
+- Timeout con persistencia previa en el mock y reintento sin duplicado.
+- Backoff, agotamiento de intentos, fallo consultable y ausencia de reactivación por duplicados.
+- Recuperación de trabajos abandonados, límite de lote y dos workers reclamando en paralelo.
+- Intervalo real de `@nestjs/schedule` y procesamiento automático.
+
+### Escenarios no alcanzados
+
+- No se desplegaron tres procesos independientes: la concurrencia se probó con dos instancias del worker compartiendo PostgreSQL en el proceso de prueba.
+- No se interrumpió forzosamente un proceso durante HTTP; la recuperación se probó creando trabajos `PROCESANDO` antiguos.
+- No se probaron carga sostenida, autenticación, autorización ni un receptor externo real.
+- No se implementó detección de mismo identificador externo con payload diferente.
+
+### Siguiente iteración
+
+Añadir hash del payload y 409 para conflictos, reprocesamiento manual de ventas fallidas, migraciones en lugar de `db push`, métricas y alertas, y una cola/outbox dedicada si el volumen o las necesidades operativas superan lo razonable para PostgreSQL.
 
 ## Verificación
 
